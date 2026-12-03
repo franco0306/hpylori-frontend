@@ -3,7 +3,7 @@ import { SAMPLES } from "../samples.js";
 import { CONFIG } from "../config.js";
 import { CLINICAL_MODEL_ID } from "../api.js";
 import { authFetch } from "../auth.js";
-import { saveStudiesBatch } from "../history.js";
+import { saveExam } from "../history.js";
 import { cacheStudyMedia } from "../sessionCache.js";
 import { validarCodigoPaciente } from "../validacion.js";
 import { PatientPicker, codigoPaciente } from "./PatientPicker.jsx";
@@ -16,6 +16,127 @@ const h = React.createElement;
 // Veces que se respeta una pausa por cuota antes de dar la imagen por fallida.
 const MAX_ESPERAS = 4;
 
+// Análisis por paciente: las imágenes de UNA endoscopía dan un resultado para
+// el paciente, que es como se confirma la infección (la biopsia dice si el
+// paciente está infectado, no si lo está una foto). El servidor calcula ese
+// resultado; aquí solo se muestra. Mismo mínimo que `core/examenes.py`.
+const MIN_IMAGENES = 5;
+
+// Probabilidad de infección de una imagen: el servidor devuelve la de la clase
+// que eligió, así que para una imagen negativa es su complemento.
+const probInfeccion = (it) => (it.clase === "Positivo" ? it.prob : 1 - it.prob);
+
+const porcentaje = (x) => Math.round(x * 100);
+
+function textoVeredicto(examen) {
+  if (!examen || !examen.clase) return { titulo: "Imágenes insuficientes", tono: "warn" };
+  return examen.clase === "Positivo"
+    ? { titulo: "Sospecha de infección por H. pylori", tono: "pos" }
+    : { titulo: "Sin hallazgos sugestivos de infección", tono: "neg" };
+}
+
+// Las imágenes que más pesaron en una sospecha, para revisarlas primero.
+function masSospechosas(items, n = 4) {
+  return items.filter((i) => i.status === "done" && i.clase === "Positivo")
+    .sort((a, b) => probInfeccion(b) - probInfeccion(a)).slice(0, n);
+}
+
+function ResultadoPaciente({ examen, codigo, items, onInforme }) {
+  const { titulo, tono } = textoVeredicto(examen);
+  const proporcion = examen.n_imagenes ? examen.n_positivas / examen.n_imagenes : 0;
+  const destacadas = masSospechosas(items);
+  return h("div", { className: "card card-pad resultado-paciente resultado-" + tono, role: "status", style: { marginBottom: 20 } },
+    h("div", { className: "row between", style: { gap: 16, flexWrap: "wrap", alignItems: "flex-start" } },
+      h("div", null,
+        h("div", { className: "section-title", style: { marginBottom: 4 } },
+          "Resultado del paciente" + (codigo ? " " + codigo.toUpperCase() : "")),
+        h("div", { className: "resultado-titulo" }, titulo),
+        h("div", { className: "muted", style: { fontSize: 13, marginTop: 4 } },
+          examen.clase
+            ? examen.n_positivas + " de " + examen.n_imagenes + " imágenes con hallazgos (" + porcentaje(proporcion) + " %)."
+            : "Se necesitan al menos " + examen.min_imagenes + " imágenes de la endoscopía para dar un resultado del " +
+              "paciente; se analizaron " + examen.n_imagenes + ". Abajo está el resultado de cada imagen."),
+      ),
+      h("button", { className: "btn btn-secondary", onClick: onInforme },
+        h(I.dl, { size: 14 }), "Informe del paciente (PDF)"),
+    ),
+    examen.clase && h("div", { className: "resultado-barra", "aria-hidden": true },
+      h("div", { className: "resultado-barra-fill", style: { width: porcentaje(proporcion) + "%" } }),
+      h("div", { className: "resultado-barra-corte", title: "La mitad de las imágenes" })),
+    h("div", { className: "muted", style: { fontSize: 12, marginTop: 10, lineHeight: 1.5 } },
+      "Se considera sospecha cuando la mitad o más de las imágenes muestran hallazgos. ",
+      "Es un resultado orientativo: confírmelo con biopsia, prueba de ureasa o test del aliento."),
+    destacadas.length > 0 && h("div", { style: { marginTop: 14 } },
+      h("div", { className: "section-title", style: { marginBottom: 8 } }, "Imágenes con más hallazgos"),
+      h("div", { className: "resultado-destacadas" },
+        destacadas.map((it) => h("figure", { key: it.id, className: "resultado-destacada" },
+          h("img", { src: it.heat || it.thumb, alt: "Mapa de activación de " + it.name }),
+          h("figcaption", null, "Imagen " + String(items.indexOf(it) + 1).padStart(2, "0") + " · " + porcentaje(probInfeccion(it)) + " %"),
+        )),
+      ),
+    ),
+  );
+}
+
+// El nombre del archivo lo eligió quien lo subió: se escapa antes de ir al HTML.
+const esc = (t) => String(t == null ? "" : t).replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function abrirInforme({ examen, codigo, items }) {
+  const { titulo } = textoVeredicto(examen);
+  const color = examen.clase === "Positivo" ? "#dc2626" : examen.clase === "Negativo" ? "#16a34a" : "#b45309";
+  const fecha = new Date().toLocaleString("es-PE", { dateStyle: "long", timeStyle: "short" });
+  const filas = items.filter((i) => i.status === "done").map((it, k) => `
+      <tr><td>${String(items.indexOf(it) + 1).padStart(2, "0")}</td><td>${esc(it.name)}</td>
+      <td style="color:${it.clase === "Positivo" ? "#dc2626" : it.clase === "Negativo" ? "#16a34a" : "#b45309"};font-weight:600">
+        ${it.clase === "Positivo" ? "Con hallazgos" : it.clase === "Negativo" ? "Sin hallazgos" : "Error"}</td>
+      <td>${it.clase === "Error" ? "—" : porcentaje(probInfeccion(it)) + " %"}</td></tr>`).join("");
+  const destacadas = masSospechosas(items).map((it) => `
+      <figure style="margin:0;text-align:center">
+        <img src="${it.heat || it.thumb}" style="width:100%;border-radius:8px;border:1px solid #e2e8f0" />
+        <figcaption style="font-size:10px;color:#64748b;margin-top:4px">Imagen ${String(items.indexOf(it) + 1).padStart(2, "0")} · ${porcentaje(probInfeccion(it))} %</figcaption>
+      </figure>`).join("");
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Informe del paciente · EndoScan AI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b; padding: 40px; }
+  .header { display: flex; justify-content: space-between; border-bottom: 2px solid #3b82f6; padding-bottom: 14px; margin-bottom: 20px; }
+  .logo { font-size: 22px; font-weight: 800; color: #1d4ed8; } .logo span { color: #3b82f6; }
+  .meta { font-size: 11px; color: #64748b; text-align: right; }
+  .aviso { background: #fef9c3; border-left: 4px solid #eab308; padding: 10px 14px; font-size: 11.5px; color: #713f12; margin-bottom: 20px; border-radius: 4px; }
+  .caja { border: 2px solid ${color}; border-radius: 10px; padding: 16px 20px; margin-bottom: 18px; }
+  .veredicto { font-size: 20px; font-weight: 800; color: ${color}; }
+  .titulo { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: .06em; margin: 18px 0 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  th { font-size: 10.5px; color: #64748b; text-transform: uppercase; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .pie { border-top: 1px solid #e2e8f0; padding-top: 10px; font-size: 10px; color: #94a3b8; text-align: center; margin-top: 26px; }
+</style></head><body>
+  <div class="header">
+    <div><div class="logo">Endo<span>Scan</span> AI</div><div style="font-size:11px;color:#64748b">Informe de la endoscopía · resultado por paciente</div></div>
+    <div class="meta"><div><strong>Paciente:</strong> ${esc((codigo || "").toUpperCase())}</div><div style="margin-top:4px">${fecha}</div></div>
+  </div>
+  <div class="aviso">⚠ <strong>Aviso clínico:</strong> resultado orientativo generado por un modelo de IA. No sustituye el diagnóstico médico. Confirmar con biopsia, prueba de ureasa o test del aliento.</div>
+  <div class="caja">
+    <div style="font-size:11px;color:#64748b;margin-bottom:4px">RESULTADO SUGERIDO PARA EL PACIENTE</div>
+    <div class="veredicto">${titulo}</div>
+    <div style="font-size:12.5px;color:#475569;margin-top:6px">${examen.n_positivas} de ${examen.n_imagenes} imágenes con hallazgos.
+      Se considera sospecha cuando la mitad o más de las imágenes muestran hallazgos${examen.clase ? "" : `; se necesitan al menos ${examen.min_imagenes} imágenes`}.</div>
+  </div>
+  ${destacadas ? `<div class="titulo">Imágenes con más hallazgos (mapa Grad-CAM)</div><div class="grid">${destacadas}</div>` : ""}
+  <div class="titulo">Resultado por imagen</div>
+  <table><thead><tr><th>#</th><th>Archivo</th><th>Resultado</th><th>Probabilidad de infección</th></tr></thead><tbody>${filas}</tbody></table>
+  <div class="pie">EndoScan AI · Taller Integrador · ${new Date().getFullYear()} · Generado automáticamente — no válido como documento médico oficial</div>
+</body></html>`;
+  const w = window.open("", "_blank", "width=860,height=1000");
+  if (!w) { toast.error("No se pudo abrir el informe", "Permita las ventanas emergentes para generar el PDF."); return; }
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  setTimeout(() => w.print(), 700);
+}
+
 export function BatchScreen({ model }) {
   const [items, setItems] = useState([]);
   const [running, setRunning] = useState(false);
@@ -27,10 +148,20 @@ export function BatchScreen({ model }) {
   const [pacienteSel, setPacienteSel] = useState(null);
   const [errorPaciente, setErrorPaciente] = useState(null);
   const [pausa, setPausa] = useState(0);   // segundos de espera por cuota
+  // Resultado del paciente que devolvió el servidor al guardar la endoscopía.
+  const [examen, setExamen] = useState(null);
+  const [codigoExamen, setCodigoExamen] = useState("");
   const inputRef = useRef(null);
+
+  const nuevoPaciente = () => {
+    items.forEach((it) => { if (it.file && it.thumb) URL.revokeObjectURL(it.thumb); });
+    setItems([]); setExamen(null); setCodigoExamen(""); setFilter("all"); setRejected(0);
+    setPacienteTexto(""); setPacienteSel(null); setErrorPaciente(null);
+  };
 
   const acceptFiles = (fileList) => {
     setRejected(0);
+    setExamen(null);
     const files = Array.from(fileList).slice(0, 50);
     const valid = [];
     let rejectedCount = 0;
@@ -57,6 +188,7 @@ export function BatchScreen({ model }) {
   };
 
   const loadDemo = () => {
+    setExamen(null);
     const ks = ["pos1", "neg1", "pos2", "neg2", "pos1", "neg1", "pos2", "neg2", "pos1", "neg1", "pos2", "neg2"];
     setItems(ks.map((k, i) => ({
       id: "ITM-" + (1000 + i),
@@ -146,7 +278,8 @@ export function BatchScreen({ model }) {
 
         setItems((prev) => prev.map((p) =>
           p.id === it.id
-            ? { ...p, status: "done", clase: data.clase, prob: data.prob, latencia: data.latencia_ms || ms, guardado: null }
+            ? { ...p, status: "done", clase: data.clase, prob: data.prob, latencia: data.latencia_ms || ms,
+                heat: data.heatmap_b64 || null, guardado: null }
             : p
         ));
       } catch (e) {
@@ -157,10 +290,13 @@ export function BatchScreen({ model }) {
       }
     }
 
-    // Todo el lote entra al historial en UNA petición, asociado al paciente.
+    // Toda la endoscopía entra al historial en UNA petición, y el servidor
+    // devuelve el resultado del paciente calculado sobre el conjunto.
     if (resultados.length) {
       try {
-        const guardados = await saveStudiesBatch(resultados.map((r) => r.data), codigo);
+        const { examen: guardado, estudios: guardados } = await saveExam(resultados.map((r) => r.data), codigo);
+        setExamen(guardado);
+        setCodigoExamen(codigo);
         const porItem = new Map(resultados.map((r, i) => [r.it.id, guardados[i]]));
         resultados.forEach((r, i) => {
           const estudio = guardados[i];
@@ -169,12 +305,13 @@ export function BatchScreen({ model }) {
           catch { /* la caché de sesión es accesoria */ }
         });
         setItems((prev) => prev.map((p) => porItem.has(p.id) ? { ...p, guardado: Boolean(porItem.get(p.id)) } : p));
-        toast.success(guardados.length + " estudio" + (guardados.length === 1 ? "" : "s") + " guardado" + (guardados.length === 1 ? "" : "s"),
-          "En el historial del paciente " + codigo.toUpperCase() + ".");
+        toast.success("Endoscopía guardada",
+          guardados.length + " imagen" + (guardados.length === 1 ? "" : "es") + " en el historial del paciente " +
+          codigo.toUpperCase() + ".");
       } catch (err) {
         const ids = new Set(resultados.map((r) => r.it.id));
         setItems((prev) => prev.map((p) => ids.has(p.id) ? { ...p, guardado: false } : p));
-        toast.error("El lote no se guardó en el historial",
+        toast.error("La endoscopía no se guardó en el historial",
           (err && err.detalle) || "Los resultados siguen en pantalla: exporte el CSV si necesita conservarlos.");
       }
     }
@@ -214,17 +351,19 @@ export function BatchScreen({ model }) {
   return h("div", { className: "content" },
     h("div", { className: "page-header" },
       h("div", null,
-        h("h1", { className: "page-title" }, "Procesamiento por lote"),
+        h("h1", { className: "page-title" }, "Análisis por paciente"),
         h("div", { className: "page-sub" },
-          "Hasta 50 imágenes endoscópicas por serie"),
+          "Las imágenes de una misma endoscopía dan un resultado para el paciente"),
       ),
       h("div", { className: "row", style: { gap: 8 } },
+        total > 0 && !running && h("button", { className: "btn btn-ghost", style: { whiteSpace: "nowrap" }, onClick: nuevoPaciente },
+          h(I.plus, { size: 14 }), "Nuevo paciente"),
         done > 0 && h("button", {
           className: "btn btn-secondary",
           onClick: exportCSV,
           "aria-label": "Exportar resumen clínico del lote en formato CSV",
         }, h(I.dl, { size: 14 }), "Exportar Resumen Clínico (CSV)"),
-        h("button", {
+        (queued > 0 || running || !total) && h("button", {
           className: "btn btn-primary", onClick: run, disabled: !queued || running,
         },
           running ? h("span", { className: "spinner-sm" }) : h(I.bact, { size: 14 }),
@@ -242,7 +381,7 @@ export function BatchScreen({ model }) {
         h("div", { className: "kpi-label" }, "Completadas"),
         h("div", { className: "kpi-value" }, done)),
       h("div", { className: "kpi" },
-        h("div", { className: "kpi-label" }, "Positivos"),
+        h("div", { className: "kpi-label" }, "Con hallazgos"),
         h("div", { className: "kpi-value", style: { color: "var(--red-600)" } }, positives)),
       h("div", { className: "kpi" },
         h("div", { className: "kpi-label" }, "Avance"),
@@ -251,9 +390,9 @@ export function BatchScreen({ model }) {
     // ── Paciente del lote ─────────────────────────────────────────────────────
     h("div", { className: "card card-pad lote-paciente" },
       h("div", { className: "lote-paciente-txt" },
-        h("div", { className: "section-title", style: { marginBottom: 4 } }, "Paciente del lote"),
+        h("div", { className: "section-title", style: { marginBottom: 4 } }, "Paciente"),
         h("div", { className: "muted", style: { fontSize: 12.5, lineHeight: 1.5 } },
-          "Todas las imágenes de esta serie se guardarán en el historial de este paciente. ",
+          "Todas las imágenes deben ser de la misma endoscopía de este paciente. ",
           "Es obligatorio: si no tiene historia clínica, genere un código anónimo."),
       ),
       h("div", { className: "lote-paciente-campo" },
@@ -292,9 +431,10 @@ export function BatchScreen({ model }) {
           },
         },
           h("div", { className: "dropzone-icon" }, h(I.layers, { size: 22 })),
-          h("div", { className: "dropzone-title" }, "Arrastra hasta 50 imágenes aquí"),
+          h("div", { className: "dropzone-title" }, "Arrastre las imágenes de la endoscopía"),
           h("div", { className: "dropzone-sub" },
-            "o ", h("span", { className: "linklike" }, "selecciona archivos")),
+            "Mínimo " + MIN_IMAGENES + " y hasta 50, con tomas del antro y del cuerpo gástrico · o ",
+            h("span", { className: "linklike" }, "selecciona archivos")),
           h("input", {
             ref: inputRef, type: "file", multiple: true,
             accept: "image/jpeg,image/png", hidden: true,
@@ -308,18 +448,28 @@ export function BatchScreen({ model }) {
         ),
       ),
     ),
+    examen && h(ResultadoPaciente, {
+      examen, codigo: codigoExamen, items,
+      onInforme: () => abrirInforme({ examen, codigo: codigoExamen, items }),
+    }),
+    total > 0 && total < MIN_IMAGENES && !examen && h("div", { className: "alert alert-warn", role: "status", style: { marginBottom: 20 } },
+      h(I.alert, { size: 16 }),
+      h("div", null,
+        h("strong", null, "Pocas imágenes. "),
+        "Con menos de " + MIN_IMAGENES + " verá el resultado de cada imagen, pero no un resultado del paciente. ",
+        "Agregue más tomas de la misma endoscopía.")),
     pausa > 0 && h("div", { className: "alert alert-info", role: "status", style: { marginBottom: 20 } },
       h(I.info, { size: 16 }),
       h("div", null,
         h("strong", null, "Pausa breve: reanudando en " + pausa + " s. "),
-        "El servidor admite 30 solicitudes por minuto; el lote continúa solo, no hace falta hacer nada.")),
+        "El servidor admite 30 solicitudes por minuto; el análisis continúa solo, no hace falta hacer nada.")),
     total > 0 && h("div", { className: "card", style: { marginBottom: 20 } },
       h("div", { className: "card-head" },
         h("div", null,
-          h("h3", { className: "card-title" }, "Serie seleccionada"),
+          h("h3", { className: "card-title" }, "Imágenes de la endoscopía"),
           h("div", { className: "card-sub" },
-            total + " imagen" + (total === 1 ? "" : "es") + " en la serie" +
-            (running ? " · procesando…" : queued ? " · " + queued + " en cola" : " · serie completada") +
+            total + " imagen" + (total === 1 ? "" : "es") +
+            (running ? " · procesando…" : queued ? " · " + queued + " en cola" : " · análisis completado") +
             // Al retirar la banda legal fija, la advertencia vive donde de
             // verdad importa: junto a los resultados que se van a interpretar.
             " · resultados sugeridos por IA, requieren validación clínica"),
@@ -356,11 +506,11 @@ export function BatchScreen({ model }) {
     total > 0 && h("div", { className: "card" },
       h("div", { className: "card-head" },
         h("div", { className: "row", style: { gap: 8 } },
-          h("h3", { className: "card-title" }, "Resultados"),
+          h("h3", { className: "card-title" }, "Resultado por imagen"),
           h("span", { className: "badge badge-neutral" }, filt.length),
         ),
         h("div", { className: "row", style: { gap: 6 } },
-          ...[["all", "Todos"], ["pos", "Positivos"], ["neg", "Negativos"]].map(([key, lbl]) =>
+          ...[["all", "Todas"], ["pos", "Con hallazgos"], ["neg", "Sin hallazgos"]].map(([key, lbl]) =>
             h("button", {
               key, className: "btn " + (filter === key ? "btn-secondary" : "btn-ghost"),
               style: { padding: "6px 10px", fontSize: 12 },

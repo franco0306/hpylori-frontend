@@ -48,13 +48,14 @@ const GUIA = [
     ],
   },
   {
-    id: "lote", icono: "layers", titulo: "Analizar varias imágenes (lote)",
+    id: "lote", icono: "layers", titulo: "Analizar un paciente (varias imágenes)",
     pasos: [
-      "Vaya a «Procesamiento por lote».",
-      "Elija el paciente: todas las imágenes del lote se guardarán en su historial.",
-      "Arrastre hasta 50 imágenes de la misma endoscopía.",
-      "Pulse «Procesar». Si aparece «Pausa breve», espere: el lote continúa solo.",
-      "Al terminar puede descargar el resumen con «Exportar Resumen Clínico (CSV)».",
+      "Vaya a «Análisis por paciente». Es la forma recomendada: la infección se confirma por paciente, no por una sola foto.",
+      "Escriba el código del paciente: todas las imágenes se guardarán en su historial como una endoscopía.",
+      "Arrastre las imágenes de esa endoscopía: al menos 5 y hasta 50, con tomas del antro y del cuerpo gástrico.",
+      "Pulse «Procesar». Si aparece «Pausa breve», espere: el análisis continúa solo.",
+      "Arriba verá el resultado del paciente: «Sospecha de infección» si la mitad o más de las imágenes muestran hallazgos. Con menos de 5 imágenes solo verá el resultado de cada una.",
+      "Revise las imágenes con más hallazgos y descargue el «Informe del paciente (PDF)».",
     ],
   },
   {
@@ -62,17 +63,17 @@ const GUIA = [
     pasos: [
       "Vaya a «Historial de estudios».",
       "Busque por código de paciente o filtre por resultado y fecha.",
-      "Con «Por paciente» verá todos los estudios de cada paciente agrupados.",
+      "Con «Por paciente» verá cada paciente con sus endoscopías: el resultado del paciente y, debajo, sus imágenes.",
       "Pulse un estudio para ver su imagen y su mapa Grad-CAM lado a lado.",
-      "El icono de la papelera elimina un estudio y sus imágenes.",
+      "El icono de la papelera elimina una imagen; el de la endoscopía la elimina completa, con todas sus imágenes.",
     ],
   },
   {
     id: "confirmar", icono: "check", titulo: "Registrar el diagnóstico confirmado",
     pasos: [
-      "Cuando tenga el resultado de la ureasa, la biopsia u otra prueba, abra el estudio en «Historial de estudios».",
-      "En «Diagnóstico confirmado», elija el método y pulse «Resultó positivo» o «Resultó negativo».",
-      "El estudio mostrará «Confirmado» si el sistema acertó o «No coincide» si no.",
+      "Cuando tenga el resultado de la ureasa, la biopsia u otra prueba, vaya a «Historial de estudios», vista «Por paciente».",
+      "En la endoscopía del paciente pulse «Registrar diagnóstico», elija el método y pulse «Resultó positivo» o «Resultó negativo». Se registra una sola vez para todas sus imágenes.",
+      "La endoscopía mostrará «Confirmado» si el sistema acertó o «No coincide» si no. Las imágenes analizadas por separado se confirman una por una, desde su detalle.",
       "Si se equivocó al registrarlo, use «Cambiar» o «Quitar».",
       "Si activó «Ayudar a mejorar el modelo» en Configuración, ese caso se usará para reentrenar el sistema.",
     ],
@@ -109,6 +110,10 @@ const PREGUNTAS = [
   {
     q: "Escribí el código de otra forma, ¿se creó otro paciente?",
     a: "No. «hc 2026-104», «HC2026104» y «HC-2026-104» son el mismo paciente. Si escribe un código parecido a uno que ya tiene, el sistema le pregunta «¿Quiso decir…?».",
+  },
+  {
+    q: "¿Por qué el resultado es por paciente y no por imagen?",
+    a: "Porque la infección se confirma por paciente: la biopsia dice si el paciente está infectado, no si lo está una foto. Una sola imagen puede caer en una zona de aspecto normal; al juntar las imágenes de la endoscopía, el resultado es más fiable.",
   },
   {
     q: "¿Para qué sirve registrar el diagnóstico confirmado?",

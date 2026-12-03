@@ -1,7 +1,7 @@
 import { I } from "../icons.js";
 import { fmtLatencia } from "../format.js";
 import { getStudyMedia, hasStudyMedia } from "../sessionCache.js";
-import { getStudies, deleteStudy, clearHistory } from "../history.js";
+import { getStudies, deleteStudy, clearHistory, getExams, confirmExam, unconfirmExam, deleteExam } from "../history.js";
 import { EmptyState, SkeletonRows } from "../ui/states.jsx";
 import { toast } from "../ui/toast.jsx";
 import { normalizarCodigo } from "../validacion.js";
@@ -128,8 +128,48 @@ function StudyRow({ s, idx, selected, onSelect, onDelete }) {
   );
 }
 
+// ── Endoscopía: varias imágenes, un resultado para el paciente ───────────────
+export function insigniaExamen(examen) {
+  if (!examen || !examen.clase) return { texto: "Imágenes insuficientes", clase: "badge-warn" };
+  return examen.clase === "Positivo"
+    ? { texto: "Sospecha de infección", clase: "badge-pos" }
+    : { texto: "Sin hallazgos", clase: "badge-neg" };
+}
+
+function ExamenBloque({ examen, studies, selected, onSelect, onDelete, onExamenCambio, onEliminarExamen }) {
+  const [confirmando, setConfirmando] = useState(false);
+  const insignia = insigniaExamen(examen);
+  return h("div", { className: "examen-bloque" },
+    h("div", { className: "examen-cabecera" },
+      h(I.layers, { size: 14, "aria-hidden": true }),
+      h("span", { className: "examen-titulo" }, "Endoscopía del " + fmtDate(examen.created_at)),
+      h("span", { className: "badge " + insignia.clase }, insignia.texto),
+      h("span", { className: "muted", style: { fontSize: 12 } },
+        examen.n_positivas + " de " + examen.n_imagenes + " imágenes con hallazgos"),
+      h(InsigniaConfirmacion, { estudio: examen }),
+      h("span", { style: { marginLeft: "auto" } }),
+      h("button", {
+        className: "btn btn-ghost btn-sm", onClick: () => setConfirmando((v) => !v),
+        "aria-expanded": confirmando,
+      }, h(I.check, { size: 12 }), examen.confirmado_clase ? "Diagnóstico confirmado" : "Registrar diagnóstico"),
+      h("button", {
+        className: "btn btn-ghost btn-icon", title: "Eliminar la endoscopía completa",
+        "aria-label": "Eliminar la endoscopía completa", style: { color: "var(--ink-400)" },
+        onClick: () => onEliminarExamen(examen),
+      }, h(I.trash, { size: 14 })),
+    ),
+    confirmando && h("div", { className: "examen-confirmacion" },
+      h(ConfirmacionPanel, {
+        key: examen.id, estudio: examen, onCambio: onExamenCambio,
+        guardarFn: confirmExam, quitarFn: unconfirmExam, caso: "este paciente",
+      })),
+    studies.map((s, idx) =>
+      h(StudyRow, { key: s.id, s, idx: idx + 1, selected, onSelect, onDelete })),
+  );
+}
+
 // ── Tarjeta de paciente (vista por paciente) ──────────────────────────────────
-function PatientCard({ name, studies, selected, onSelect, onDelete }) {
+function PatientCard({ name, studies, selected, onSelect, onDelete, examenes = {}, onExamenCambio, onEliminarExamen }) {
   const [open, setOpen] = useState(true);
   const pos     = studies.filter((s) => s.clase === "Positivo").length;
   const posRate = studies.length ? ((pos / studies.length) * 100).toFixed(0) : 0;
@@ -177,12 +217,29 @@ function PatientCard({ name, studies, selected, onSelect, onDelete }) {
       h("span", { style: { color: "var(--ink-400)", fontSize: 10, transform: open ? "rotate(90deg)" : "none", transition: ".15s" } }, "▶"),
     ),
 
-    // Lista de estudios (colapsable)
-    open && h("div", null,
-      studies.map((s, idx) =>
-        h(StudyRow, { key: s.id, s, idx, selected, onSelect, onDelete }),
-      ),
-    ),
+    // Endoscopías (con su resultado de paciente) y, aparte, imágenes sueltas
+    open && (function () {
+      const grupos = new Map();
+      const sueltas = [];
+      for (const s of studies) {
+        if (s.examen_id && examenes[s.examen_id]) {
+          if (!grupos.has(s.examen_id)) grupos.set(s.examen_id, []);
+          grupos.get(s.examen_id).push(s);
+        } else {
+          sueltas.push(s);
+        }
+      }
+      return h("div", null,
+        [...grupos.entries()].map(([id, grupo]) => h(ExamenBloque, {
+          key: "ex-" + id, examen: examenes[id], studies: grupo, selected, onSelect, onDelete,
+          onExamenCambio, onEliminarExamen,
+        })),
+        sueltas.length > 0 && grupos.size > 0 && h("div", { className: "examen-cabecera" },
+          h(I.upload, { size: 14, "aria-hidden": true }),
+          h("span", { className: "examen-titulo" }, "Imágenes analizadas por separado")),
+        sueltas.map((s, idx) => h(StudyRow, { key: s.id, s, idx: grupos.size ? idx + 1 : idx, selected, onSelect, onDelete })),
+      );
+    })(),
   );
 }
 
@@ -320,6 +377,7 @@ function ModalComparativo({ estudio, onCerrar, onConfirmacion }) {
 
 export function HistoryScreen({ onViewHeatmap, onNavigate }) {
   const [studies,      setStudies]      = useState([]);
+  const [examenes,     setExamenes]     = useState({});    // id → endoscopía con su resultado
   const [loading,      setLoading]      = useState(true);
   const [selected,     setSelected]     = useState(null);
   const [comparativa,  setComparativa]  = useState(null);   // estudio inspeccionado
@@ -336,17 +394,40 @@ export function HistoryScreen({ onViewHeatmap, onNavigate }) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [query,        setQuery]        = useState("");
 
+  const porId = (lista) => Object.fromEntries(lista.map((e) => [e.id, e]));
+
   useEffect(() => {
     let mounted = true;
-    getStudies().then((data) => { if (mounted) { setStudies(data); setLoading(false); } });
+    Promise.all([getStudies(), getExams()]).then(([data, exs]) => {
+      if (mounted) { setStudies(data); setExamenes(porId(exs)); setLoading(false); }
+    });
     return () => { mounted = false; };
   }, []);
 
   const refresh = useCallback(async () => {
-    const fresh = await getStudies();
+    const [fresh, exs] = await Promise.all([getStudies(), getExams()]);
     setStudies(fresh);
+    setExamenes(porId(exs));
     setSelected((sel) => sel ? fresh.find((s) => s.id === sel.id) || null : null);
   }, []);
+
+  // El diagnóstico del paciente se copia a todas sus imágenes: se recargan.
+  const handleExamenCambio = (actualizado) => {
+    setExamenes((prev) => ({ ...prev, [actualizado.id]: { ...prev[actualizado.id], ...actualizado } }));
+    refresh();
+  };
+
+  const handleEliminarExamen = async (examen) => {
+    const n = examen.n_imagenes;
+    if (!window.confirm("¿Eliminar la endoscopía completa? Se borrarán sus " + n + " imágenes y su resultado.")) return;
+    try {
+      await deleteExam(examen.id);
+      toast.success("Endoscopía eliminada", n + " imagen" + (n === 1 ? "" : "es") + " borrada" + (n === 1 ? "" : "s") + " del historial.");
+    } catch {
+      toast.error("No se pudo eliminar la endoscopía");
+    }
+    refresh();
+  };
 
   const handleConfirmacion = (actualizado) => {
     setStudies((prev) => prev.map((x) => (x.id === actualizado.id ? { ...x, ...actualizado } : x)));
@@ -379,7 +460,7 @@ export function HistoryScreen({ onViewHeatmap, onNavigate }) {
   const handleClear  = async () => {
     const total = studies.length;
     await clearHistory();
-    setStudies([]); setSelected(null); setConfirmClear(false);
+    setStudies([]); setExamenes({}); setSelected(null); setConfirmClear(false);
     toast.success("Historial vaciado", total + " estudio" + (total === 1 ? "" : "s") + " eliminado" + (total === 1 ? "" : "s") + ".");
   };
   const handleLimpiarFiltros = () => { setResultF("Todos"); setDateF(DATE_FILTERS[0]); setQuery(""); };
@@ -496,8 +577,8 @@ export function HistoryScreen({ onViewHeatmap, onNavigate }) {
                 icon: I.history,
                 title: "Su historial está vacío",
                 description: "Cada análisis que haga se guarda aquí automáticamente, con su resultado, fecha y código de paciente.",
-                action: onNavigate && h("button", { className: "btn btn-primary", onClick: () => onNavigate("single") },
-                  h(I.upload, { size: 14 }), "Hacer un análisis"),
+                action: onNavigate && h("button", { className: "btn btn-primary", onClick: () => onNavigate("batch") },
+                  h(I.layers, { size: 14 }), "Analizar un paciente"),
               })
             : h(EmptyState, {
                 icon: I.eye, tone: "neutral",
@@ -530,7 +611,10 @@ export function HistoryScreen({ onViewHeatmap, onNavigate }) {
                       patientGroups.length + " paciente" + (patientGroups.length !== 1 ? "s" : "")),
                   ),
                   patientGroups.map(([clave, group, name]) =>
-                    h(PatientCard, { key: clave, name, studies: group, selected, onSelect: handleInspeccionar, onDelete: handleDelete }),
+                    h(PatientCard, {
+                      key: clave, name, studies: group, selected, onSelect: handleInspeccionar, onDelete: handleDelete,
+                      examenes, onExamenCambio: handleExamenCambio, onEliminarExamen: handleEliminarExamen,
+                    }),
                   ),
                 ),
           ),
@@ -636,7 +720,14 @@ export function HistoryScreen({ onViewHeatmap, onNavigate }) {
 
             // Resultado de la prueba de referencia: mide si el sistema acertó y,
             // con autorización del médico, alimenta el reentrenamiento.
-            h(ConfirmacionPanel, { key: selected.id, estudio: selected, onCambio: handleConfirmacion }),
+            selected.examen_id && examenes[selected.examen_id]
+              ? h("div", { className: "confirmacion" },
+                  h("div", { className: "section-title", style: { marginBottom: 6 } }, "Diagnóstico confirmado"),
+                  h("div", { className: "confirmacion-sub" },
+                    "Esta imagen es parte de una endoscopía: el diagnóstico se registra una vez para el paciente, ",
+                    "en la vista «Por paciente»."),
+                  h(InsigniaConfirmacion, { estudio: selected }))
+              : h(ConfirmacionPanel, { key: selected.id, estudio: selected, onCambio: handleConfirmacion }),
           ),
         ),
 

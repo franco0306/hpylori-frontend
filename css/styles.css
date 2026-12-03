@@ -1417,3 +1417,25 @@ img.brand-mark {
 .modelo-veredicto.is-mejor { background: var(--green-50); border-color: var(--green-100); color: var(--green-600); }
 .modelo-veredicto.is-igual { background: var(--ink-50); border-color: var(--ink-200); color: var(--ink-500); }
 .modelo-veredicto.is-peor { background: var(--red-50); border-color: var(--red-100); color: var(--red-600); }
+
+/* ── Análisis por paciente: resultado sobre el conjunto de imágenes ───────── */
+.resultado-paciente { border-left: 4px solid var(--ink-300); }
+.resultado-pos { border-left-color: var(--red-600); }
+.resultado-neg { border-left-color: var(--green-600); }
+.resultado-warn { border-left-color: var(--amber-600); }
+.resultado-titulo { font-size: 20px; font-weight: 800; line-height: 1.25; }
+.resultado-pos .resultado-titulo { color: var(--red-600); }
+.resultado-neg .resultado-titulo { color: var(--green-600); }
+.resultado-warn .resultado-titulo { color: var(--amber-600); }
+.resultado-barra { position: relative; height: 8px; border-radius: 999px; background: var(--ink-100); margin-top: 14px; }
+.resultado-barra-fill { height: 100%; border-radius: 999px; background: var(--green-600); }
+.resultado-pos .resultado-barra-fill { background: var(--red-600); }
+.resultado-barra-corte { position: absolute; left: 50%; top: -4px; bottom: -4px; width: 2px; background: var(--ink-500); }
+.resultado-destacadas { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.resultado-destacada { margin: 0; }
+.resultado-destacada img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; border: 1px solid var(--ink-200); display: block; }
+.resultado-destacada figcaption { font-size: 11.5px; color: var(--ink-500); margin-top: 4px; text-align: center; }
+.examen-bloque { border-top: 1px solid var(--ink-100); }
+.examen-cabecera { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 16px; background: var(--ink-50); }
+.examen-cabecera .examen-titulo { font-size: 12.5px; font-weight: 700; }
+.examen-confirmacion { padding: 4px 16px 12px; background: var(--ink-50); }

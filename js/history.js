@@ -111,8 +111,8 @@ export async function saveStudiesBatch(resultados, paciente = "") {
   return res.json();
 }
 
-async function enviarConfirmacion(id, metodo, cuerpo) {
-  const res = await authFetch(CONFIG.STUDIES_PATH + "/" + id + "/confirmacion", {
+async function enviarConfirmacion(id, metodo, cuerpo, base = CONFIG.STUDIES_PATH) {
+  const res = await authFetch(base + "/" + id + "/confirmacion", {
     method: metodo,
     headers: cuerpo ? { "Content-Type": "application/json" } : undefined,
     body: cuerpo ? JSON.stringify(cuerpo) : undefined,
@@ -131,4 +131,69 @@ export function confirmStudy(id, clase, metodo) {
 
 export function unconfirmStudy(id) {
   return enviarConfirmacion(id, "DELETE");
+}
+
+// ── Análisis por paciente: una endoscopía, un resultado ─────────────────────
+//
+// La infección se confirma por paciente, no por foto: el servidor calcula el
+// resultado sobre el conjunto de imágenes y el diagnóstico confirmado se
+// registra una vez para toda la endoscopía.
+
+const EXAMENES_PATH = "/examenes";
+
+function conZonaExamen(e) {
+  return e ? { ...e, created_at: conZona(e.created_at), confirmado_at: conZona(e.confirmado_at) } : e;
+}
+
+/**
+ * Guarda una endoscopía en UNA petición. Devuelve `{ examen, estudios }`, con
+ * los estudios en el mismo orden que `resultados`.
+ */
+export async function saveExam(resultados, paciente = "") {
+  const res = await authFetch(EXAMENES_PATH, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      paciente_id: (paciente || "").trim() || null,
+      estudios: resultados.map((r) => ({
+        clase: r.clase,
+        probabilidad: r.prob,
+        latencia_ms: r.latencia_ms,
+        image_url: r.image_url || null,
+        gradcam_url: r.gradcam_url || null,
+      })),
+    }),
+  });
+  const cuerpo = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const fallo = new Error("HTTP_" + res.status);
+    fallo.estado = res.status;
+    fallo.detalle = typeof cuerpo.detail === "string" ? cuerpo.detail : null;
+    throw fallo;
+  }
+  return { examen: conZonaExamen(cuerpo.examen), estudios: cuerpo.estudios || [] };
+}
+
+export async function getExams() {
+  try {
+    const res = await authFetch(EXAMENES_PATH);
+    if (!res.ok) return [];
+    return (await res.json()).map(conZonaExamen);
+  } catch {
+    return [];
+  }
+}
+
+/** Diagnóstico confirmado del paciente: vale para todas las imágenes de la endoscopía. */
+export async function confirmExam(id, clase, metodo) {
+  return conZonaExamen(await enviarConfirmacion(id, "PUT", { clase, metodo }, EXAMENES_PATH));
+}
+
+export async function unconfirmExam(id) {
+  return conZonaExamen(await enviarConfirmacion(id, "DELETE", null, EXAMENES_PATH));
+}
+
+export async function deleteExam(id) {
+  const res = await authFetch(EXAMENES_PATH + "/" + id, { method: "DELETE" });
+  if (!res.ok) throw new Error("HTTP_" + res.status);
 }

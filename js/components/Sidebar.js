@@ -30,9 +30,10 @@ export function Sidebar({ current, onNavigate, user, onLogout, onOpenLegal,
 
   const items = [
     { id: "dashboard", label: "Panel principal",            icon: I.dash,    group: "Inicio" },
+    // El análisis va por paciente: la infección se confirma por paciente, no por foto.
+    { id: "batch",     label: "Análisis por paciente",      icon: I.layers,  group: "Diagnóstico" },
     { id: "single",    label: "Análisis individual",        icon: I.upload,  group: "Diagnóstico" },
     { id: "heatmap",   label: "Visualización Grad-CAM",     icon: I.heat,    group: "Diagnóstico" },
-    { id: "batch",     label: "Procesamiento por lote",     icon: I.layers,  group: "Diagnóstico" },
     { id: "history",   label: "Historial de estudios",      icon: I.history, group: "Registros" },
     { id: "settings",  label: "Configuración",              icon: I.cog,     group: "Sistema" },
     { id: "manual",    label: "Manual de usuario",          icon: I.book,    group: "Sistema" },

@@ -64,7 +64,7 @@ function App() {
   const [legalForced, setLegalForced]     = useState(false);
   const [consents, setConsents]           = useState(null);
   const [heatmapResult, setHeatmapResult] = useState(null);
-  const [screen, setScreen]               = useState("single");
+  const [screen, setScreen]               = useState("batch");
   // Menú lateral en pantalla estrecha. En escritorio está siempre visible; por
   // debajo de 900 px se convierte en un cajón que entra desde la izquierda.
   // Va aquí y no más abajo: los hooks no pueden declararse después del `return`
@@ -166,7 +166,7 @@ function App() {
     toast.success("Sesión iniciada", nombre ? "Bienvenido, " + nombre + "." : undefined);
     setUser(loggedInUser);
     setAuthed(true);
-    setScreen("single");
+    setScreen("batch");
   };
 
   const handleLogout = () => {
@@ -212,7 +212,7 @@ function App() {
     dashboard: ["EndoScan AI", "Panel principal"],
     single:    ["EndoScan AI", "Diagnóstico", "Análisis individual"],
     heatmap:   ["EndoScan AI", "Diagnóstico", "Visualización Grad-CAM"],
-    batch:     ["EndoScan AI", "Diagnóstico", "Procesamiento por lote"],
+    batch:     ["EndoScan AI", "Diagnóstico", "Análisis por paciente"],
     history:   ["EndoScan AI", "Registros", "Historial"],
     settings:  ["EndoScan AI", "Sistema", "Configuración"],
     manual:    ["EndoScan AI", "Sistema", "Manual de usuario"],

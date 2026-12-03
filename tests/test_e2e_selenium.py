@@ -74,9 +74,9 @@ VALID_IMAGE = os.path.abspath(os.path.join(SAMPLES_DIR, "POSITIVO", "p144_f00084
 # Una cuenta 'admin' suma ademas el grupo de Administracion.
 SIDEBAR_ESPERADO = [
     "Panel principal",
+    "Análisis por paciente",
     "Análisis individual",
     "Visualización Grad-CAM",
-    "Procesamiento por lote",
     "Historial de estudios",
     "Configuración",
     "Manual de usuario",
@@ -573,8 +573,8 @@ def sc_dark_mode(driver):
 
 # ── Escenario 14: Carga del lote y previsualizacion ──────────────────────────
 def sc_batch_upload(driver):
-    ir_a(driver, "Procesamiento por lote")
-    wait_visible(driver, By.XPATH, "//h1[contains(text(),'Procesamiento por lote')]", timeout=15)
+    ir_a(driver, "Análisis por paciente")
+    wait_visible(driver, By.XPATH, "//h1[contains(text(),'Análisis por paciente')]", timeout=15)
     click_by_text(driver, "button", "Cargar 12 imágenes de demostración")
     wait_visible(driver, By.CSS_SELECTOR, ".batch-grid", timeout=15)
 
@@ -608,7 +608,10 @@ def sc_batch_run(driver):
 
     positivos = len(driver.find_elements(By.CSS_SELECTOR, "table.table .badge-pos"))
     negativos = len(driver.find_elements(By.CSS_SELECTOR, "table.table .badge-neg"))
-    return f"Lote procesado con inferencias reales: {positivos} positivos, {negativos} negativos"
+    # Con 12 imagenes hay resultado del paciente, calculado sobre el conjunto.
+    veredicto = wait_visible(driver, By.CSS_SELECTOR, ".resultado-paciente .resultado-titulo", timeout=30).text
+    return (f"Endoscopia procesada con inferencias reales: {positivos} con hallazgos, {negativos} sin "
+            f"hallazgos; resultado del paciente: {veredicto}")
 
 
 # ── Escenario 16: Exportacion del resumen clinico ────────────────────────────
@@ -657,7 +660,7 @@ def sc_manual_motor(driver):
     wait_visible(driver, By.CSS_SELECTOR, ".manual-seccion", timeout=15)
 
     titulos = [e.text.strip() for e in driver.find_elements(By.CSS_SELECTOR, ".manual-titulo")]
-    for esperado in ("Analizar una imagen", "Analizar varias imágenes (lote)",
+    for esperado in ("Analizar una imagen", "Analizar un paciente (varias imágenes)",
                      "Consultar el historial", "Preguntas frecuentes"):
         if esperado not in titulos:
             raise AssertionError(f"Falta la seccion {esperado!r} en el manual: {titulos}")
@@ -684,6 +687,9 @@ def sc_historial_por_paciente(driver):
 
 def sc_confirmar_diagnostico(driver):
     """El medico registra el resultado de la prueba de referencia de un estudio."""
+    # La endoscopia y los analisis anteriores agotan la cuota de 30 peticiones
+    # por minuto de la cuenta (RQ-23); se espera a que se renueve.
+    time.sleep(61)
     ir_a(driver, "Historial de estudios")
     filas = WebDriverWait(driver, 20).until(
         lambda d: d.find_elements(By.CSS_SELECTOR, ".history-row"))
@@ -702,9 +708,6 @@ def sc_confirmar_diagnostico(driver):
 
 def sc_descargar_mis_datos(driver):
     """Derecho de acceso: el titular descarga lo que el sistema guarda de su cuenta."""
-    # El lote y los analisis anteriores agotan la cuota de 30 peticiones por
-    # minuto de la cuenta (RQ-23); se espera a que se renueve.
-    time.sleep(61)
     for viejo in os.listdir(DOWNLOAD_DIR):
         if viejo.startswith("endoscan_mis_datos"):
             os.remove(os.path.join(DOWNLOAD_DIR, viejo))
@@ -815,9 +818,9 @@ def main():
         run_scenario(driver, "12", "Grad-CAM archivado tras recargar", "Grad-CAM", "Caso de uso", sc_gradcam_gating)
         run_scenario(driver, "13", "Busqueda en el historial", "Historial de estudios", "Particion de equivalencias", sc_history_search)
         run_scenario(driver, "14", "Conmutacion a modo oscuro", "Accesibilidad", "Caso de uso", sc_dark_mode)
-        run_scenario(driver, "15", "Carga y previsualizacion del lote", "Procesamiento por lote", "Valores borde", sc_batch_upload)
-        run_scenario(driver, "16", "Procesamiento del lote", "Procesamiento por lote", "Caso de uso", sc_batch_run)
-        run_scenario(driver, "17", "Exportacion del resumen clinico", "Procesamiento por lote", "Caso de uso", sc_batch_export_csv)
+        run_scenario(driver, "15", "Carga de las imagenes de la endoscopia", "Analisis por paciente", "Valores borde", sc_batch_upload)
+        run_scenario(driver, "16", "Resultado del paciente sobre el conjunto", "Analisis por paciente", "Caso de uso", sc_batch_run)
+        run_scenario(driver, "17", "Exportacion del resumen clinico", "Analisis por paciente", "Caso de uso", sc_batch_export_csv)
         run_scenario(driver, "18", "Configuracion de experiencia de usuario", "Configuracion", "Cobertura de interfaz", sc_settings_sensibilidad)
         run_scenario(driver, "19", "Manual de uso paso a paso", "Manual de usuario", "Cobertura de interfaz", sc_manual_motor)
         run_scenario(driver, "20", "Historial agrupado por paciente", "Historial de estudios", "Caso de uso", sc_historial_por_paciente)

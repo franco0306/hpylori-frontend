@@ -129,10 +129,10 @@ export function KpiCard({ label, value, sub, subColor, barPct, barColor, valueCo
 }
 
 const ACCIONES = [
-  { id: "single",   icon: "upload",  color: "var(--blue-700)",  bg: "var(--blue-50)",
-    title: "Análisis individual", description: "Sube una imagen endoscópica y obtén el resultado en segundos." },
-  { id: "batch",    icon: "layers",  color: "#7C3AED",          bg: "rgba(124,58,237,.10)",
-    title: "Procesamiento por lote", description: "Analiza varias imágenes de un mismo estudio de una vez." },
+  { id: "batch",    icon: "layers",  color: "var(--blue-700)",  bg: "var(--blue-50)",
+    title: "Análisis por paciente", description: "Sube las imágenes de una endoscopía y obtén un resultado para el paciente." },
+  { id: "single",   icon: "upload",  color: "#7C3AED",          bg: "rgba(124,58,237,.10)",
+    title: "Análisis individual", description: "Revisa una imagen suelta en segundos." },
   { id: "history",  icon: "history", color: "var(--amber-600)", bg: "var(--amber-50)",
     title: "Historial", description: "Consulta casos anteriores por paciente y fecha." },
   { id: "settings", icon: "cog",     color: "var(--ink-700)",   bg: "var(--ink-100)",
@@ -188,8 +188,8 @@ export function Dashboard({ onNavigate, onViewHeatmap, user }) {
           h("span", { className: "dash-nombre" }, nombre)),
         h("div", { className: "page-sub" }, "Análisis asistido de mucosa gástrica en tiempo real"),
       ),
-      h(ShimmerButton, { onClick: () => onNavigate("single") },
-        h(I.plus, { size: 14 }), "Nuevo análisis"),
+      h(ShimmerButton, { onClick: () => onNavigate("batch") },
+        h(I.plus, { size: 14 }), "Analizar un paciente"),
     ),
 
     // ── KPIs ─────────────────────────────────────────────────────────────────
@@ -275,9 +275,9 @@ export function Dashboard({ onNavigate, onViewHeatmap, user }) {
             ? h(EmptyState, {
                 icon: I.scan,
                 title: "Aún no hay estudios",
-                description: "Cuando analice su primera imagen endoscópica, el caso aparecerá aquí con su resultado.",
-                action: h("button", { className: "btn btn-primary", onClick: () => onNavigate("single") },
-                  h(I.upload, { size: 14 }), "Analizar una imagen"),
+                description: "Cuando analice la endoscopía de su primer paciente, aparecerá aquí con su resultado.",
+                action: h("button", { className: "btn btn-primary", onClick: () => onNavigate("batch") },
+                  h(I.layers, { size: 14 }), "Analizar un paciente"),
               })
             : h("div", null,
                 recent.map((study, i) => {

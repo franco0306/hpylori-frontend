@@ -28,7 +28,8 @@ export function nombreMetodo(id) {
 /** Insignia corta para listas: confirmado y si el sistema acertó. */
 export function InsigniaConfirmacion({ estudio }) {
   if (!estudio || !estudio.confirmado_clase) return null;
-  const acierta = estudio.confirmado_clase === estudio.clase;
+  // Una endoscopía sin resultado (pocas imágenes) no tiene acierto que medir.
+  const acierta = !estudio.clase || estudio.confirmado_clase === estudio.clase;
   return h("span", {
     className: "badge " + (acierta ? "badge-neg" : "badge-warn"),
     title: "Confirmado por " + nombreMetodo(estudio.confirmado_metodo) + ": " + estudio.confirmado_clase,
@@ -36,7 +37,12 @@ export function InsigniaConfirmacion({ estudio }) {
   }, h(acierta ? I.check : I.alert, { size: 10 }), acierta ? " Confirmado" : " No coincide");
 }
 
-export function ConfirmacionPanel({ estudio, onCambio }) {
+// `guardarFn`/`quitarFn` permiten reutilizar el panel para una endoscopía
+// completa: el diagnóstico del paciente se registra una vez para todas sus
+// imágenes. `estudio.clase` es entonces el resultado del paciente (o nulo si
+// no hubo imágenes suficientes).
+export function ConfirmacionPanel({ estudio, onCambio, guardarFn = confirmStudy, quitarFn = unconfirmStudy,
+                                    caso = "este caso" }) {
   const [editando, setEditando] = useState(false);
   const [metodo, setMetodo] = useState(estudio.confirmado_metodo || "histologia");
   const [guardando, setGuardando] = useState(false);
@@ -44,16 +50,19 @@ export function ConfirmacionPanel({ estudio, onCambio }) {
   const idMetodo = React.useId();
 
   const confirmado = Boolean(estudio.confirmado_clase);
-  const acierta = confirmado && estudio.confirmado_clase === estudio.clase;
+  // Sin resultado del sistema (pocas imágenes) no hay acierto ni fallo que marcar.
+  const acierta = confirmado && (!estudio.clase || estudio.confirmado_clase === estudio.clase);
 
   const guardar = async (clase) => {
     setGuardando(true);
     try {
-      const actualizado = await confirmStudy(estudio.id, clase, metodo);
+      const actualizado = await guardarFn(estudio.id, clase, metodo);
       onCambio(actualizado);
       setEditando(false);
       toast.success("Diagnóstico confirmado",
-        clase === estudio.clase ? "El sistema acertó en este caso." : "El sistema no acertó: este caso ayudará a mejorarlo.");
+        !estudio.clase ? "Quedó registrado para " + caso + "."
+          : clase === estudio.clase ? "El sistema acertó en " + caso + "."
+          : "El sistema no acertó: " + caso + " ayudará a mejorarlo.");
     } catch (err) {
       toast.error("No se pudo guardar la confirmación", err.message);
     } finally {
@@ -64,7 +73,7 @@ export function ConfirmacionPanel({ estudio, onCambio }) {
   const quitar = async () => {
     setGuardando(true);
     try {
-      onCambio(await unconfirmStudy(estudio.id));
+      onCambio(await quitarFn(estudio.id));
       toast.info("Confirmación eliminada");
     } catch (err) {
       toast.error("No se pudo quitar la confirmación", err.message);
@@ -84,8 +93,9 @@ export function ConfirmacionPanel({ estudio, onCambio }) {
               h("div", { className: "confirmacion-titulo" },
                 estudio.confirmado_clase + " por " + nombreMetodo(estudio.confirmado_metodo).toLowerCase()),
               h("div", { className: "confirmacion-sub" },
-                acierta ? "El sistema acertó en este caso."
-                        : "El sistema dijo " + estudio.clase.toLowerCase() + ": no acertó en este caso."),
+                !estudio.clase ? "El sistema no dio resultado: había pocas imágenes."
+                  : acierta ? "El sistema acertó en " + caso + "."
+                  : "El sistema dijo " + estudio.clase.toLowerCase() + ": no acertó en " + caso + "."),
             ),
           ),
           h("div", { className: "row", style: { gap: 6, marginTop: 8 } },

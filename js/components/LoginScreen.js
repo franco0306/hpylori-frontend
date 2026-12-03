@@ -1,5 +1,5 @@
 import { I } from "../icons.js";
-import { login, mfaSetup, mfaVerify, forgotPassword } from "../auth.js";
+import { login, mfaSetup, mfaVerify, mfaEmailCode, mfaEmailVerify, forgotPassword } from "../auth.js";
 import { AuthHero } from "./AuthHero.jsx";
 import { AuthCard, AuthError } from "./AuthCard.jsx";
 import { CodigosRecuperacion } from "./CodigosRecuperacion.js";
@@ -18,11 +18,13 @@ const h = React.createElement;
 //
 // Nadie depende de un administrador para volver a entrar: la contraseña se
 // recupera por correo y el teléfono perdido se suple con un código de
-// recuperación.
+// recuperación. Si también se perdieron los códigos, queda un último recurso:
+// un código de 6 dígitos al correo, que exige haber puesto la contraseña y lleva
+// directo a configurar el teléfono nuevo.
 
 const RECUPERACION_RE = /^[A-Za-z0-9]{8}$/;
 
-function PasoCodigo({ alta, datosAlta, cargandoAlta, codigo, onCodigo, error, loading, onSubmit, onVolver }) {
+function PasoCodigo({ alta, datosAlta, cargandoAlta, codigo, onCodigo, error, loading, onSubmit, onVolver, onCorreo }) {
   const inputRef = useRef(null);
   const [errorCampo, setErrorCampo] = useState(null);
   const [recuperacion, setRecuperacion] = useState(false);
@@ -83,7 +85,88 @@ function PasoCodigo({ alta, datosAlta, cargandoAlta, codigo, onCodigo, error, lo
     h("div", { className: "text-center text-[13px]", style: { display: "flex", flexDirection: "column", alignItems: "center", gap: 8 } },
       !alta && h("span", { className: "linklike", onClick: alternar },
         recuperacion ? "Usar el código de la app" : "¿Perdió su teléfono? Use un código de recuperación"),
+      !alta && recuperacion && h("span", { className: "linklike", onClick: onCorreo },
+        "¿Perdió el teléfono y los códigos? Reciba un código en su correo"),
       h("span", { className: "linklike", onClick: onVolver }, "Volver al inicio de sesión")),
+  );
+}
+
+// Último recurso: código de 6 dígitos al correo de la cuenta.
+function PasoCorreo({ token, onToken, onRecuperado, onVolver }) {
+  const inputRef = useRef(null);
+  const [enviado, setEnviado]       = useState(null);
+  const [codigo, setCodigo]         = useState("");
+  const [errorCampo, setErrorCampo] = useState(null);
+  const [error, setError]           = useState(null);
+  const [loading, setLoading]       = useState(false);
+  useEffect(() => { if (enviado && inputRef.current) inputRef.current.focus(); }, [enviado]);
+
+  const enviar = async () => {
+    setError(null); setLoading(true);
+    try {
+      const r = await mfaEmailCode(token);
+      if (r.mfa_token) onToken(r.mfa_token);
+      setEnviado(r.detail); setCodigo(""); setErrorCampo(null);
+    } catch (err) {
+      setError(err.message || "No se pudo enviar el código.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verificar = async (e) => {
+    e.preventDefault();
+    const limpio = codigo.replace(/\s/g, "");
+    if (!/^\d{6}$/.test(limpio)) { setErrorCampo("El código del correo tiene 6 dígitos."); return; }
+    setError(null); setLoading(true);
+    try {
+      const r = await mfaEmailVerify(token, limpio);
+      onRecuperado(r.mfa_token);
+    } catch (err) {
+      setError(err.message || "No se pudo verificar el código.");
+      setCodigo("");
+      setLoading(false);
+    }
+  };
+
+  const enlaces = h("div", { className: "text-center text-[13px]", style: { display: "flex", flexDirection: "column", alignItems: "center", gap: 8 } },
+    enviado && h("span", { className: "linklike", onClick: loading ? undefined : enviar }, "Reenviar el código"),
+    h("span", { className: "linklike", onClick: onVolver }, "Volver a la verificación"));
+
+  if (!enviado) {
+    return h("div", { className: "flex flex-col gap-4" },
+      h("div", { className: "alert alert-info", role: "status" },
+        h(I.mail, { size: 16 }),
+        h("div", { style: { fontSize: 13, lineHeight: 1.5 } },
+          "Le enviaremos un código de 6 dígitos al correo de su cuenta. Con él configurará la verificación en su teléfono nuevo. ",
+          "Se avisará a usted y a los demás administradores.")),
+      error && h(AuthError, null, error),
+      h(GradientButton, { type: "button", loading, onClick: enviar },
+        loading ? "Enviando…" : "Enviarme el código",
+        !loading && h(I.chev, { size: 14 })),
+      enlaces,
+    );
+  }
+
+  return h("form", { onSubmit: verificar, noValidate: true, className: "flex flex-col gap-4" },
+    h("div", { className: "alert alert-info", role: "status" },
+      h(I.mail, { size: 16 }),
+      h("div", { style: { fontSize: 13, lineHeight: 1.5 } }, enviado, " Revise también la carpeta de spam.")),
+    h("div", null,
+      h(Label, { htmlFor: "correo-codigo" }, "Código del correo"),
+      h(Input, {
+        id: "correo-codigo", ref: inputRef, icon: I.mail, className: "mfa-input",
+        inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7, placeholder: "123 456",
+        error: errorCampo, value: codigo,
+        onChange: (e) => { setCodigo(e.target.value.replace(/[^\d ]/g, "")); setErrorCampo(null); },
+      }),
+      h(FieldError, { id: "correo-codigo" }, errorCampo),
+    ),
+    error && h(AuthError, null, error),
+    h(GradientButton, { type: "submit", loading },
+      loading ? "Verificando…" : "Verificar y configurar teléfono nuevo",
+      !loading && h(I.chev, { size: 14 })),
+    enlaces,
   );
 }
 
@@ -151,6 +234,10 @@ export function LoginScreen({ onSuccess, onGoToRegister, aviso = null }) {
   const [codigo, setCodigo]         = useState("");
   // Recién activado el MFA: { user, codigos } hasta que confirme que los guardó.
   const [nuevosCodigos, setNuevosCodigos] = useState(null);
+  // Recuperación por correo: `porCorreo` mientras se pide el código; `recuperado`
+  // cuando ya se canjeó y toca dar de alta el teléfono nuevo.
+  const [porCorreo, setPorCorreo]   = useState(false);
+  const [recuperado, setRecuperado] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -203,22 +290,39 @@ export function LoginScreen({ onSuccess, onGoToRegister, aviso = null }) {
 
   const handleVolver = () => {
     setMfa(null); setDatosAlta(null); setCodigo(""); setError(null); setOlvido(false);
+    setPorCorreo(false); setRecuperado(false);
   };
 
-  const paso = nuevosCodigos ? "codigos" : mfa ? "mfa" : olvido ? "olvido" : "login";
+  // Código del correo canjeado: el servidor ya retiró el teléfono perdido y
+  // entrega un pase para dar de alta el nuevo en este mismo flujo.
+  const handleRecuperado = async (token) => {
+    setPorCorreo(false); setRecuperado(true);
+    setMfa({ token, setup: true }); setCodigo(""); setError(null);
+    setDatosAlta(null); setCargandoAlta(true);
+    try { setDatosAlta(await mfaSetup(token)); }
+    catch (err) { setError(err.message || "No se pudo generar el código QR."); }
+    finally { setCargandoAlta(false); }
+  };
+
+  const paso = nuevosCodigos ? "codigos" : mfa ? (porCorreo ? "correo" : "mfa") : olvido ? "olvido" : "login";
   const titulo = {
     login: "Iniciar sesión",
     olvido: "Restablecer contraseña",
     codigos: "Guarde sus códigos de recuperación",
-    mfa: mfa && mfa.setup ? "Active la verificación en dos pasos" : "Verificación en dos pasos",
+    correo: "Recuperar el acceso por correo",
+    mfa: recuperado ? "Configure su teléfono nuevo"
+      : mfa && mfa.setup ? "Active la verificación en dos pasos" : "Verificación en dos pasos",
   }[paso];
   const subtitulo = {
     login: "Ingresa tus credenciales para acceder al sistema.",
     olvido: "Le enviaremos a su correo un enlace para elegir una nueva contraseña.",
     codigos: "Si pierde su teléfono, cada uno le deja entrar una vez en lugar del código de la app.",
-    mfa: mfa && mfa.setup
-      ? "Las cuentas de administración exigen un segundo factor. Configúrelo una sola vez."
-      : "Ingrese el código de 6 dígitos de su app autenticadora o, si perdió su teléfono, un código de recuperación.",
+    correo: "Para cuando perdió el teléfono y también sus códigos de recuperación.",
+    mfa: recuperado
+      ? "Su teléfono anterior ya no sirve para entrar. Escanee este código QR con la app de su teléfono nuevo."
+      : mfa && mfa.setup
+        ? "Las cuentas de administración exigen un segundo factor. Configúrelo una sola vez."
+        : "Ingrese el código de 6 dígitos de su app autenticadora o, si perdió su teléfono, un código de recuperación.",
   }[paso];
 
   const cuerpo = () => {
@@ -229,10 +333,19 @@ export function LoginScreen({ onSuccess, onGoToRegister, aviso = null }) {
           "Ya los guardé, entrar", h(I.chev, { size: 14 })),
       );
     }
+    if (paso === "correo") {
+      return h(PasoCorreo, {
+        token: mfa.token,
+        onToken: (token) => setMfa((m) => ({ ...m, token })),
+        onRecuperado: handleRecuperado,
+        onVolver: () => { setPorCorreo(false); setError(null); },
+      });
+    }
     if (paso === "mfa") {
       return h(PasoCodigo, {
         alta: mfa.setup, datosAlta, cargandoAlta, codigo, onCodigo: setCodigo,
         error, loading, onSubmit: handleCodigo, onVolver: handleVolver,
+        onCorreo: () => { setError(null); setCodigo(""); setPorCorreo(true); },
       });
     }
     if (paso === "olvido") {

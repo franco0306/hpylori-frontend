@@ -114,6 +114,20 @@ export async function mfaVerify(mfaToken, code) {
   return { user: data.user, recoveryCodes: data.recovery_codes || null };
 }
 
+/**
+ * Último recurso si se perdieron el teléfono y los códigos: envía un código de
+ * 6 dígitos al correo de la cuenta. Devuelve `{ detail, mfa_token }`; el pase
+ * se renueva para que alcance a llegar el correo.
+ */
+export function mfaEmailCode(mfaToken) {
+  return authRequest("/auth/mfa/email-code", { mfa_token: mfaToken });
+}
+
+/** Canjea el código del correo. Devuelve el pase para configurar el teléfono nuevo. */
+export function mfaEmailVerify(mfaToken, code) {
+  return authRequest("/auth/mfa/email-code/verify", { mfa_token: mfaToken, code });
+}
+
 /** Pide el enlace de restablecimiento. La respuesta no dice si la cuenta existe. */
 export async function forgotPassword(email) {
   const data = await authRequest("/auth/password/forgot", { email });
